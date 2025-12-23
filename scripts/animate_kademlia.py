@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate matplotlib animations from P2P network logs."""
+"""Generate matplotlib animations of Kademlia DHT routing table connections from P2P network logs."""
 
 import argparse, json, re, subprocess, sys, time
 from dataclasses import dataclass, field
@@ -94,11 +94,18 @@ def build_timeline(events: list[dict], step_ms: int = 100) -> list[NetworkState]
             pid, container = e.get("peer_id", ""), e.get("_container", "")
 
             if etype == "node_start" and pid:
-                current.nodes[pid] = {"peer_id": pid, "container": container}
-            elif etype == "peer_connected" and (src := find_source(container)) and pid and src != pid:
+                current.nodes[pid] = {"peer_id": pid, "container": container, "bucket_peers": {}}
+            elif etype == "kademlia_routing_updated" and (src := find_source(container)) and pid and src != pid:
+                # Kademlia routing table update - add virtual connection
                 current.edges.add(make_edge(src, pid))
-            elif etype == "peer_disconnected" and (src := find_source(container)) and pid:
+                # Track bucket info for the peer
+                if src in current.nodes:
+                    current.nodes[src].setdefault("bucket_peers", {})[pid] = e.get("bucket_index", 0)
+            elif etype == "peer_pruned" and (src := find_source(container)) and pid:
+                # Peer removed from Kademlia routing table
                 current.edges.discard(make_edge(src, pid))
+                if src in current.nodes and "bucket_peers" in current.nodes[src]:
+                    current.nodes[src]["bucket_peers"].pop(pid, None)
 
             current.events.append(e)
             idx += 1
@@ -112,8 +119,8 @@ def build_timeline(events: list[dict], step_ms: int = 100) -> list[NetworkState]
     return states
 
 
-def generate_animation(states: list[NetworkState], output: str, title: str = "P2P Network", fps: int = 10) -> None:
-    """Generate matplotlib animation from timeline states."""
+def generate_animation(states: list[NetworkState], output: str, title: str = "Kademlia DHT Network", fps: int = 10) -> None:
+    """Generate matplotlib animation of Kademlia routing table connections from timeline states."""
     if not states:
         print("No states to animate")
         return
@@ -149,7 +156,8 @@ def generate_animation(states: list[NetworkState], output: str, title: str = "P2
             pos_cache = pos
 
             if G.edges():
-                nx.draw_networkx_edges(G, pos, ax=ax_graph, edge_color="#58a6ff", width=2, alpha=0.7)
+                # Purple/magenta for Kademlia virtual connections
+                nx.draw_networkx_edges(G, pos, ax=ax_graph, edge_color="#a371f7", width=2, alpha=0.7, style="dashed")
             nx.draw_networkx_nodes(G, pos, ax=ax_graph, node_color=[color_map.get(n, colors[0]) for n in G],
                                    node_size=800, edgecolors="white", linewidths=2)
             labels = {n: f":{state.nodes[n].get('container', n[:8])}" for n in G}
@@ -164,7 +172,7 @@ def generate_animation(states: list[NetworkState], output: str, title: str = "P2
         # Stats panel
         ax_stats.axis("off")
         recent = "\n".join(f"  {e.get('event_type', '?')[:18]}" for e in state.events[-6:])
-        ax_stats.text(0.1, 0.95, f"NETWORK STATS\n\nNodes: {len(state.nodes)}\nEdges: {len(state.edges)}\n\n"
+        ax_stats.text(0.1, 0.95, f"KADEMLIA STATS\n\nNodes: {len(state.nodes)}\nRoutes: {len(state.edges)}\n\n"
                       f"TIME\n{state.timestamp.strftime('%H:%M:%S.%f')[:-3]}\n\nRECENT EVENTS\n{recent}",
                       transform=ax_stats.transAxes, fontsize=10, color="#c9d1d9", va="top", fontfamily="monospace")
 
@@ -197,7 +205,7 @@ def run_topology(compose_file: str, output_dir: str, duration: float = 10.0, fps
 
     states = build_timeline(events, step_ms=100)
     print(f"Built {len(states)} timeline states")
-    generate_animation(states, f"{output_dir}/{name}.gif", f"{name.title()} Topology", fps=fps)
+    generate_animation(states, f"{output_dir}/{name}_kademlia.gif", f"{name.title()} - Kademlia DHT", fps=fps)
     return name, len(events) > 0
 
 
@@ -206,7 +214,7 @@ def main() -> None:
     p.add_argument("compose_files", nargs="*", help="Compose files to test")
     p.add_argument("-o", "--output-dir", default="animations", help="Output directory")
     p.add_argument("-d", "--duration", type=float, default=10.0, help="Test duration (seconds)")
-    p.add_argument("--fps", type=int, default=10, help="Animation FPS")
+    p.add_argument("--fps", type=int, default=1, help="Animation FPS")
     p.add_argument("--from-json", help="Generate from existing JSON events file")
     args = p.parse_args()
 
@@ -214,7 +222,8 @@ def main() -> None:
         with open(args.from_json) as f:
             events = json.load(f)
         name = Path(args.from_json).stem.replace("_events", "")
-        generate_animation(build_timeline(events), f"{args.output_dir}/{name}.gif", f"{name.title()} Topology", args.fps)
+        Path(args.output_dir).mkdir(parents=True, exist_ok=True)
+        generate_animation(build_timeline(events), f"{args.output_dir}/{name}_kademlia.gif", f"{name.title()} - Kademlia DHT", args.fps)
         return
 
     compose_files = args.compose_files or sorted(Path("topologies").glob("*.yaml"))

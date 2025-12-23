@@ -5,6 +5,7 @@ import argparse, json, sys, time, urllib.request
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 
 @dataclass
 class PeerInfo:
@@ -150,6 +151,7 @@ def main():
 
     results = tester.run_all_tests()
     if args.output:
+        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         with open(args.output, "w") as f: json.dump(results, f, indent=2, default=str)
         print(f"\nResults saved to {args.output}")
 

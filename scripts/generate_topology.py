@@ -4,6 +4,7 @@
 import argparse
 import yaml
 from dataclasses import dataclass
+from pathlib import Path
 
 @dataclass
 class Peer:
@@ -83,6 +84,7 @@ def main():
     peers = gen[args.topology](args.peers, args.base_port)
     compose = peers_to_compose(peers, args.log_level)
 
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     with open(args.output, "w") as f:
         yaml.safe_dump(compose, f, sort_keys=False)
 

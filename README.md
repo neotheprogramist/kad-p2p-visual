@@ -7,7 +7,7 @@ A P2P network visualization tool built with libp2p. Demonstrates Kademlia DHT, G
 - **libp2p networking**: Kademlia DHT, GossipSub, mDNS, Relay, AutoNAT, DCUTR
 - **HTTP API**: Health checks, peer info, message publishing, event collection
 - **Topology generator**: Create mesh, star, ring, line, tree, and cluster topologies
-- **Animation generator**: Visualize network formation from container logs
+- **Animation generators**: Visualize Kademlia DHT routing and direct connections from container logs
 
 ## Prerequisites
 
@@ -39,26 +39,39 @@ Available topologies:
 | `tree` | Binary tree structure |
 | `clusters` | Grouped peers with bridge connections |
 
-### 3. Run and generate animation
+### 3. Run and generate animations
 
+Two animation scripts are available:
+
+**Kademlia DHT Routing** (virtual connections in DHT routing table):
 ```bash
-python3 scripts/animate_from_logs.py topologies/mesh.yaml -d 15 -o animations
+python3 scripts/animate_kademlia.py topologies/mesh.yaml -o animations
 ```
 
-This will:
+**Direct Connections** (actual TCP/UDP connections):
+```bash
+python3 scripts/animate_direct_connections.py topologies/mesh.yaml -o animations
+```
+
+Both scripts will:
 1. Start the containers
-2. Wait for network activity (15 seconds)
+2. Wait for network activity (10 seconds by default)
 3. Collect JSON visualization events from logs
 4. Generate an animated GIF showing network formation
 
 Output:
 - `animations/mesh_events.json` - Raw event data
-- `animations/mesh.gif` - Animated visualization
+- `animations/mesh_kademlia.gif` - Kademlia DHT routing visualization (purple dashed lines)
+- `animations/mesh_direct.gif` - Direct connections visualization (blue solid lines)
 
 ### 4. Generate from existing events
 
 ```bash
-python3 scripts/animate_from_logs.py --from-json animations/mesh_events.json -o animations
+# Kademlia DHT routing
+python3 scripts/animate_kademlia.py --from-json animations/mesh_events.json -o animations
+
+# Direct connections
+python3 scripts/animate_direct_connections.py --from-json animations/mesh_events.json -o animations
 ```
 
 ## Project Structure
@@ -74,9 +87,10 @@ kad-p2p-visual/
 │       └── src/
 │           └── network/   # libp2p behaviour, config, events
 ├── scripts/
-│   ├── animate_from_logs.py   # Log-based animation generator
-│   ├── generate_topology.py   # Compose file generator
-│   └── test_topology.py       # HTTP API tester
+│   ├── animate_kademlia.py          # Kademlia DHT routing animation
+│   ├── animate_direct_connections.py # Direct TCP/UDP connections animation
+│   ├── generate_topology.py         # Compose file generator
+│   └── test_topology.py             # HTTP API tester
 ├── Dockerfile             # Multi-stage build for peer binary
 └── requirements.txt       # Python dependencies
 ```
@@ -112,10 +126,13 @@ python3 scripts/generate_topology.py --help
 | `--base-port` | 10000 | Starting HTTP port |
 | `--cluster-size` | 3 | Peers per cluster (clusters only) |
 
-### Animation Generator
+### Animation Generators
+
+Both animation scripts share the same CLI options:
 
 ```bash
-python3 scripts/animate_from_logs.py --help
+python3 scripts/animate_kademlia.py --help           # Kademlia DHT
+python3 scripts/animate_direct_connections.py --help  # Direct connections
 ```
 
 | Option | Default | Description |
@@ -123,8 +140,13 @@ python3 scripts/animate_from_logs.py --help
 | `compose_files` | topologies/*.yaml | Compose files to process |
 | `-o, --output-dir` | animations | Output directory |
 | `-d, --duration` | 10.0 | Container runtime (seconds) |
-| `--fps` | 10 | Animation frame rate |
+| `--fps` | 1 | Animation frame rate |
 | `--from-json` | - | Generate from existing events file |
+
+| Script | Events Used | Visual Style | Output Suffix |
+|--------|-------------|--------------|---------------|
+| `animate_kademlia.py` | `kademlia_routing_updated`, `peer_pruned` | Purple dashed lines | `_kademlia.gif` |
+| `animate_direct_connections.py` | `peer_connected`, `peer_disconnected` | Blue solid lines | `_direct.gif` |
 
 ## HTTP API Endpoints
 
@@ -141,11 +163,24 @@ python3 scripts/animate_from_logs.py --help
 The peer binary emits JSON events to stdout for visualization:
 
 ```json
-{"event_type":"node_start","peer_id":"12D3Koo...","timestamp":"2024-..."}
-{"event_type":"peer_connected","peer_id":"12D3Koo...","xor_distance":"abc...","timestamp":"..."}
+{"event_type":"node_start","peer_id":"12D3Koo...","timestamp":"..."}
+{"event_type":"peer_connected","peer_id":"12D3Koo...","addr":"...","xor_distance":"abc...","timestamp":"..."}
 {"event_type":"peer_disconnected","peer_id":"12D3Koo...","reason":"timeout","timestamp":"..."}
+{"event_type":"kademlia_routing_updated","peer_id":"12D3Koo...","is_new_peer":true,"bucket_index":5,"timestamp":"..."}
+{"event_type":"peer_pruned","peer_id":"12D3Koo...","reason":"bucket_full","timestamp":"..."}
 {"event_type":"gossipsub_message","topic":"kad-p2p-visual","source":"12D3Koo...","timestamp":"..."}
+{"event_type":"direct_connection_upgrade","peer_id":"12D3Koo...","timestamp":"..."}
 ```
+
+| Event Type | Description | Used By |
+|------------|-------------|---------|
+| `node_start` | Node started with peer ID | Both |
+| `peer_connected` | Direct TCP/UDP connection established | `animate_direct_connections.py` |
+| `peer_disconnected` | Direct connection lost | `animate_direct_connections.py` |
+| `kademlia_routing_updated` | Peer added to DHT routing table | `animate_kademlia.py` |
+| `peer_pruned` | Peer removed from DHT routing table | `animate_kademlia.py` |
+| `gossipsub_message` | Message received on pub/sub topic | Stats only |
+| `direct_connection_upgrade` | Relay connection upgraded to direct | `animate_direct_connections.py` |
 
 ## Development
 
@@ -180,12 +215,20 @@ pip install -r requirements.txt
 ```bash
 mkdir -p topologies animations
 
+# Generate topology files
 for topo in mesh star ring line tree clusters; do
     python3 scripts/generate_topology.py $topo -n 5 -o topologies/$topo.yaml
 done
 
-python3 scripts/animate_from_logs.py topologies/*.yaml -d 15 -o animations
+# Generate both Kademlia and direct connection animations
+python3 scripts/animate_kademlia.py topologies/*.yaml -o animations
+python3 scripts/animate_direct_connections.py topologies/*.yaml -o animations
 ```
+
+This produces for each topology:
+- `{name}_events.json` - Raw event data
+- `{name}_kademlia.gif` - Kademlia DHT routing table visualization
+- `{name}_direct.gif` - Direct TCP/UDP connection visualization
 
 ## License
 
