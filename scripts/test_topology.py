@@ -74,22 +74,36 @@ class TopologyTester:
         if len(healthy) < 2:
             print("  Need at least 2 healthy peers"); return 0, 0
 
-        for p in healthy: self._request(p.port, "/events?clear=true")
-        sender, msg = healthy[0], f"test_{datetime.now(timezone.utc).isoformat()}"
-        print(f"  Sending from [{sender.port}]: {msg[:50]}...")
+        total_received, total_expected = 0, 0
+        for sender in healthy:
+            # Clear events on all peers
+            for p in healthy:
+                self._request(p.port, "/events?clear=true")
 
-        if not self._request(sender.port, "/publish", "POST", {"message": msg}):
-            print("  Failed to send!"); return 0, len(healthy) - 1
+            msg = f"test_from_{sender.port}_{datetime.now(timezone.utc).isoformat()}"
+            print(f"\n  [{sender.port}] Sending: {msg[:40]}...")
 
-        time.sleep(1.0)
-        received = 0
-        for p in healthy[1:]:
-            events = self._request(p.port, "/events") or {}
-            got = any(e.get("event_type") == "gossipsub_message" for e in events.get("events", []))
-            received += got
-            print(f"  [{p.port}] {'RECEIVED' if got else 'NOT RECEIVED'}")
-        print(f"\nReceived by {received}/{len(healthy)-1} peers")
-        return received, len(healthy) - 1
+            if not self._request(sender.port, "/publish", "POST", {"message": msg}):
+                print(f"    FAILED to send!")
+                total_expected += len(healthy) - 1
+                continue
+
+            time.sleep(0.5)
+            receivers = [p for p in healthy if p.port != sender.port]
+            received = 0
+            for p in receivers:
+                events = self._request(p.port, "/events") or {}
+                got = any(e.get("event_type") == "gossipsub_message" for e in events.get("events", []))
+                received += got
+                status = "OK" if got else "MISS"
+                print(f"    [{p.port}] {status}")
+
+            total_received += received
+            total_expected += len(receivers)
+            print(f"    Result: {received}/{len(receivers)}")
+
+        print(f"\nTotal: {total_received}/{total_expected} messages received")
+        return total_received, total_expected
 
     def collect_events(self) -> list[dict]:
         self._header("EVENT COLLECTION")
