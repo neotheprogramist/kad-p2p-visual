@@ -58,14 +58,14 @@ def generate_clusters(n: int, base_port: int, cluster_size: int = 3) -> list[Pee
             peers.append(Peer(f"peer{i+1}", nets, base_port + i))
     return peers
 
-def peers_to_compose(peers: list[Peer], log_level: str = "info", image: str = "kad-peer") -> dict:
+def peers_to_compose(peers: list[Peer], log_level: str = "info", image: str = "localhost/kad-peer") -> dict:
     """Convert peer list to compose.yaml structure."""
     services = {p.name: {
         "image": image, "hostname": p.name,
         "environment": {"RUST_LOG": log_level, "HTTP_ADDR": "0.0.0.0:8080"},
         "ports": [f"{p.http_port}:8080"], "networks": p.networks,
     } for p in peers}
-    networks = {net: {"driver": "bridge"} for net in sorted({n for p in peers for n in p.networks})}
+    networks = {net: {"driver": "bridge", "internal": True} for net in sorted({n for p in peers for n in p.networks})}
     return {"services": services, "networks": networks}
 
 def main():
