@@ -16,8 +16,9 @@ def generate_mesh(n: int, base_port: int) -> list[Peer]:
     return [Peer(f"peer{i+1}", ["p2p"], base_port + i) for i in range(n)]
 
 def generate_star(n: int, base_port: int) -> list[Peer]:
-    """Star - central hub, spokes connect only to hub."""
-    return [Peer("hub", ["hub"], base_port)] + [
+    """Star - central hub connects to all spokes, spokes only connect to hub."""
+    spoke_nets = [f"spoke{i+1}" for i in range(n - 1)]
+    return [Peer("hub", spoke_nets or ["isolated"], base_port)] + [
         Peer(f"spoke{i+1}", [f"spoke{i+1}"], base_port + 1 + i) for i in range(n - 1)
     ]
 
@@ -56,10 +57,10 @@ def generate_clusters(n: int, base_port: int, cluster_size: int = 3) -> list[Pee
             peers.append(Peer(f"peer{i+1}", nets, base_port + i))
     return peers
 
-def peers_to_compose(peers: list[Peer], log_level: str = "info") -> dict:
+def peers_to_compose(peers: list[Peer], log_level: str = "info", image: str = "kad-peer") -> dict:
     """Convert peer list to compose.yaml structure."""
     services = {p.name: {
-        "build": ".", "hostname": p.name,
+        "image": image, "hostname": p.name,
         "environment": {"RUST_LOG": log_level, "HTTP_ADDR": "0.0.0.0:8080"},
         "ports": [f"{p.http_port}:8080"], "networks": p.networks,
     } for p in peers}

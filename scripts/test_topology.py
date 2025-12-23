@@ -27,7 +27,8 @@ class TopologyTester:
                 req.add_header("Content-Type", "application/json")
                 req.data = json.dumps(data).encode()
             with urllib.request.urlopen(req, timeout=5) as r:
-                return json.loads(r.read())
+                body = r.read()
+                return json.loads(body) if body else {"status": "ok", "code": r.status}
         except: return None
 
     def _header(self, title: str):
@@ -105,54 +106,6 @@ class TopologyTester:
         self.events = all_events
         return all_events
 
-    def generate_network_graph(self) -> dict:
-        nodes, edges, seen = [], [], set()
-        for p in self.peers.values():
-            if not p.healthy: continue
-            nodes.append({"id": p.peer_id, "port": p.port, "label": f":{p.port}"})
-            for c in p.connected_peers:
-                cid = c.get("peer_id", "")
-                key = tuple(sorted([p.peer_id, cid]))
-                if cid and key not in seen:
-                    seen.add(key)
-                    edges.append({"source": p.peer_id, "target": cid, "xor_distance": c.get("xor_distance", "")[:16]})
-        return {"nodes": nodes, "edges": edges}
-
-    def generate_html_visualization(self, output_file: str):
-        g = self.generate_network_graph()
-        html = f'''<!DOCTYPE html>
-<html><head><title>P2P Topology</title>
-<script src="https://d3js.org/d3.v7.min.js"></script>
-<style>
-body{{font-family:Arial;margin:0;padding:20px;background:#1a1a2e;color:#eee}}
-h1{{text-align:center}}#graph{{width:100%;height:600px;border:1px solid #333;background:#16213e}}
-.node circle{{fill:#0f4c75;stroke:#3282b8;stroke-width:2}}.node text{{fill:#bbe1fa;font-size:12px}}
-.link{{stroke:#3282b8;stroke-opacity:0.6;stroke-width:2}}
-#events{{max-height:300px;overflow-y:auto;background:#16213e;padding:10px;margin-top:20px}}
-.event{{font-family:monospace;font-size:11px;padding:2px 0;border-bottom:1px solid #333}}
-</style></head><body>
-<h1>P2P Network - {len(g["nodes"])} Peers</h1><div id="graph"></div>
-<h2>Events</h2><div id="events"></div>
-<script>
-const nodes={json.dumps(g["nodes"])},links={json.dumps(g["edges"])},events={json.dumps(self.events[-100:])};
-const width=document.getElementById("graph").clientWidth,height=600;
-const svg=d3.select("#graph").append("svg").attr("width",width).attr("height",height);
-const sim=d3.forceSimulation(nodes).force("link",d3.forceLink(links).id(d=>d.id).distance(150))
-  .force("charge",d3.forceManyBody().strength(-300)).force("center",d3.forceCenter(width/2,height/2));
-const link=svg.append("g").selectAll("line").data(links).enter().append("line").attr("class","link");
-const node=svg.append("g").selectAll("g").data(nodes).enter().append("g").attr("class","node")
-  .call(d3.drag().on("start",(e,d)=>{{if(!e.active)sim.alphaTarget(0.3).restart();d.fx=d.x;d.fy=d.y}})
-  .on("drag",(e,d)=>{{d.fx=e.x;d.fy=e.y}}).on("end",(e,d)=>{{if(!e.active)sim.alphaTarget(0);d.fx=d.fy=null}}));
-node.append("circle").attr("r",25);node.append("text").attr("dy",4).attr("text-anchor","middle").text(d=>d.label);
-sim.on("tick",()=>{{link.attr("x1",d=>d.source.x).attr("y1",d=>d.source.y).attr("x2",d=>d.target.x).attr("y2",d=>d.target.y);
-  node.attr("transform",d=>`translate(${{d.x}},${{d.y}})`)}});
-events.forEach(e=>{{const div=document.createElement("div");div.className="event";
-  div.textContent=`[${{e.timestamp?.split("T")[1]?.split(".")[0]||""}}] ${{e.event_type}}`;
-  document.getElementById("events").appendChild(div)}});
-</script></body></html>'''
-        with open(output_file, "w") as f: f.write(html)
-        print(f"\nVisualization saved to {output_file}")
-
     def run_all_tests(self) -> dict:
         print(f"\n{'#'*60}\n# TOPOLOGY TEST - {self.num_peers} peers @ {self.host}:{self.base_port}\n{'#'*60}")
         results = {"timestamp": datetime.now(timezone.utc).isoformat(),
@@ -170,7 +123,6 @@ events.forEach(e=>{{const div=document.createElement("div");div.className="event
         results["tests"]["message_propagation"] = {"received": recv, "expected": exp, "pass": recv == exp}
 
         results["events"] = self.collect_events()
-        results["graph"] = self.generate_network_graph()
 
         self._header("SUMMARY")
         all_pass = all(t["pass"] for t in results["tests"].values())
@@ -185,7 +137,6 @@ def main():
     p.add_argument("--base-port", type=int, default=10000)
     p.add_argument("--host", default="localhost")
     p.add_argument("-o", "--output", help="Output JSON file")
-    p.add_argument("--html", help="Output HTML visualization")
     p.add_argument("--discover-only", action="store_true")
     p.add_argument("--wait", type=float, default=0)
     args = p.parse_args()
@@ -198,7 +149,6 @@ def main():
         tester.discover_peers(); return
 
     results = tester.run_all_tests()
-    if args.html: tester.generate_html_visualization(args.html)
     if args.output:
         with open(args.output, "w") as f: json.dump(results, f, indent=2, default=str)
         print(f"\nResults saved to {args.output}")
