@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/cli", "crates/shared"]
+members = ["crates/peer", "crates/shared"]
 
 [workspace.package]
 version = "0.1.0"
@@ -31,15 +31,20 @@ futures = "0.3.31"
 smol = "2.0.2"
 tokio = { version = "1.48.0", features = ["full"] }
 
+# HTTP server
+axum = "0.8.8"
+tower-http = { version = "0.6.8", features = ["trace"] }
+
 # Error handling & logging
 thiserror = "2.0.17"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 
 # Serialization
-serde = { version = "1.0.228", features = ["derive"] }
 bincode = "3.0.0"
 pem = "3.0.6"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0"
 
 # CLI
 clap = { version = "4.5.53", features = ["derive", "env"] }
@@ -57,5 +62,5 @@ rustls = { version = "0.23.35", default-features = false, features = [
 tempfile = "3.23.0"
 
 # Internal crates
-cli = { path = "crates/cli" }
+peer = { path = "crates/peer" }
 shared = { path = "crates/shared" }

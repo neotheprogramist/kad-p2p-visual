@@ -1,4 +1,5 @@
 pub mod logging;
+pub mod network;
 mod shutdown;
 pub mod testing;
 
