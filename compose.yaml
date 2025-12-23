@@ -1,0 +1,9 @@
+services:
+  peer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: peer
+    hostname: peer
+    environment:
+      RUST_LOG: trace
