@@ -20,7 +20,7 @@ A P2P network visualization tool built with libp2p. Demonstrates Kademlia DHT, G
 ### 1. Build the peer image
 
 ```bash
-podman build -t kad-peer .
+podman build -t localhost/kad-peer .
 ```
 
 ### 2. Generate a topology
@@ -73,6 +73,21 @@ python3 scripts/animate_kademlia.py --from-json animations/mesh_events.json -o a
 # Direct connections
 python3 scripts/animate_direct_connections.py --from-json animations/mesh_events.json -o animations
 ```
+
+### 5. Test topology connectivity
+
+```bash
+# Start containers manually
+podman compose -f topologies/mesh.yaml up -d
+
+# Run tests (peer discovery, connectivity, message propagation)
+python3 scripts/test_topology.py -n 5 --base-port 10000 -o results.json
+
+# Stop containers
+podman compose -f topologies/mesh.yaml down
+```
+
+The test verifies that messages sent from each peer are received by all other peers.
 
 ## Project Structure
 
@@ -147,6 +162,26 @@ python3 scripts/animate_direct_connections.py --help  # Direct connections
 |--------|-------------|--------------|---------------|
 | `animate_kademlia.py` | `kademlia_routing_updated`, `peer_pruned` | Purple dashed lines | `_kademlia.gif` |
 | `animate_direct_connections.py` | `peer_connected`, `peer_disconnected` | Blue solid lines | `_direct.gif` |
+
+### Topology Tester
+
+```bash
+python3 scripts/test_topology.py --help
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `-n, --num-peers` | - | Number of peers (required) |
+| `--base-port` | 10000 | Starting HTTP port |
+| `--host` | localhost | Host address |
+| `-o, --output` | - | Output JSON file |
+| `--discover-only` | false | Only run peer discovery |
+| `--wait` | 0 | Wait seconds before testing |
+
+Tests performed:
+- **Discovery**: Check all peers are healthy via `/healthz`
+- **Connectivity**: Verify each peer has expected number of connections
+- **Message propagation**: Send from each peer, verify all others receive
 
 ## HTTP API Endpoints
 
