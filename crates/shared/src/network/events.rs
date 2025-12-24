@@ -16,11 +16,17 @@ pub enum VisualizationEvent {
     NatStatusChanged { timestamp: DateTime<Utc>, old_status: String, new_status: String },
     RelayReservation { timestamp: DateTime<Utc>, relay_peer_id: String },
     DirectConnectionUpgrade { timestamp: DateTime<Utc>, peer_id: String },
+    RoutedMessageReceived { timestamp: DateTime<Utc>, source: String, message_id: u64, hops: u8, data_size: usize },
+    RoutedMessageForwarded { timestamp: DateTime<Utc>, message_id: u64, next_hop: String, hops: u8 },
+    RoutedMessageFailed { timestamp: DateTime<Utc>, message_id: u64, destination: String, reason: String },
 }
 
 impl VisualizationEvent {
     pub fn emit(&self) {
-        tracing::info!(target: "visualization", "{}", serde_json::to_string(self).unwrap_or_default());
+        match serde_json::to_string(self) {
+            Ok(json) => tracing::info!(target: "visualization", "{}", json),
+            Err(e) => tracing::error!(target: "visualization", error = %e, "failed to serialize event"),
+        }
     }
 
     /// Get the timestamp from any event variant.
@@ -34,7 +40,10 @@ impl VisualizationEvent {
             | Self::PeerPruned { timestamp, .. }
             | Self::NatStatusChanged { timestamp, .. }
             | Self::RelayReservation { timestamp, .. }
-            | Self::DirectConnectionUpgrade { timestamp, .. } => *timestamp,
+            | Self::DirectConnectionUpgrade { timestamp, .. }
+            | Self::RoutedMessageReceived { timestamp, .. }
+            | Self::RoutedMessageForwarded { timestamp, .. }
+            | Self::RoutedMessageFailed { timestamp, .. } => *timestamp,
         }
     }
 
@@ -72,5 +81,17 @@ impl VisualizationEvent {
 
     pub fn direct_upgrade(peer_id: &str) -> Self {
         Self::DirectConnectionUpgrade { timestamp: Utc::now(), peer_id: peer_id.into() }
+    }
+
+    pub fn routed_message_received(source: &str, message_id: u64, hops: u8, data_size: usize) -> Self {
+        Self::RoutedMessageReceived { timestamp: Utc::now(), source: source.into(), message_id, hops, data_size }
+    }
+
+    pub fn routed_message_forwarded(message_id: u64, next_hop: &str, hops: u8) -> Self {
+        Self::RoutedMessageForwarded { timestamp: Utc::now(), message_id, next_hop: next_hop.into(), hops }
+    }
+
+    pub fn routed_message_failed(message_id: u64, destination: &str, reason: &str) -> Self {
+        Self::RoutedMessageFailed { timestamp: Utc::now(), message_id, destination: destination.into(), reason: reason.into() }
     }
 }

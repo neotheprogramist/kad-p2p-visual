@@ -37,6 +37,7 @@ impl EventLog {
 pub enum SwarmCommand {
     Publish(Vec<u8>),
     Dial(Multiaddr),
+    SendRoutedMessage { destination: PeerId, payload: Vec<u8> },
 }
 
 #[derive(Clone)]

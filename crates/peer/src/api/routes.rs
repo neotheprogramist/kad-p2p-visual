@@ -16,6 +16,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/topology", get(topology))
         .route("/publish", post(publish))
         .route("/dial", post(dial))
+        .route("/send", post(send_message))
         .with_state(state)
         .layer(TraceLayer::new_for_http())
 }
@@ -28,6 +29,12 @@ struct PublishRequest { message: String }
 
 #[derive(Deserialize)]
 struct DialRequest { addr: String }
+
+#[derive(Deserialize)]
+struct SendMessageRequest {
+    destination: String,
+    message: String,
+}
 
 fn collect_peers(pm: &shared::network::PeerManager) -> Vec<PeerState> {
     pm.iter_peers().map(|(id, info)| PeerState {
@@ -84,5 +91,20 @@ async fn publish(State(s): State<AppState>, Json(r): Json<PublishRequest>) -> Re
 async fn dial(State(s): State<AppState>, Json(r): Json<DialRequest>) -> Result<StatusCode, ApiError> {
     let addr = r.addr.parse().map_err(|e| ApiError::BadRequest(format!("invalid multiaddr: {e}")))?;
     s.command_tx.send(SwarmCommand::Dial(addr)).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+const MAX_MESSAGE_SIZE: usize = 60000; // Match routed_message::MAX_PAYLOAD_SIZE
+
+async fn send_message(State(s): State<AppState>, Json(r): Json<SendMessageRequest>) -> Result<StatusCode, ApiError> {
+    if r.message.len() > MAX_MESSAGE_SIZE {
+        return Err(ApiError::BadRequest(format!("message too large: {} bytes (max {})", r.message.len(), MAX_MESSAGE_SIZE)));
+    }
+    let destination = r.destination.parse()
+        .map_err(|e| ApiError::BadRequest(format!("invalid peer id: {e}")))?;
+    s.command_tx.send(SwarmCommand::SendRoutedMessage {
+        destination,
+        payload: r.message.into_bytes(),
+    }).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(StatusCode::ACCEPTED)
 }

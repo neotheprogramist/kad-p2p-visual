@@ -5,7 +5,7 @@ use clap::Parser;
 use peer::api::{create_router, AppState, SwarmCommand};
 use futures::{pin_mut, select, FutureExt, StreamExt};
 use libp2p::{autonat, dcutr, gossipsub, identify, kad, mdns, ping, relay, swarm::SwarmEvent, PeerId};
-use shared::{logging, network::{behaviour::PeerBehaviourEvent, build_swarm, initialize_swarm, publish_message, NetworkConfig, PeerManager, PeerSwarm, VisualizationEvent}};
+use shared::{logging, network::{behaviour::PeerBehaviourEvent, build_swarm, initialize_swarm, publish_message, routed_message, send_routed_message, NetworkConfig, PeerManager, PeerSwarm, VisualizationEvent}};
 use tokio::{net::TcpListener, sync::mpsc, time::interval};
 use tracing::{debug, info, warn};
 
@@ -66,6 +66,10 @@ async fn run_swarm(mut swarm: PeerSwarm, state: AppState, mut rx: mpsc::Receiver
                 Some(SwarmCommand::Dial(addr)) => match swarm.dial(addr.clone()) {
                     Ok(_) => info!(addr = %addr, "dialing"),
                     Err(e) => warn!(addr = %addr, error = %e, "dial failed"),
+                },
+                Some(SwarmCommand::SendRoutedMessage { destination, payload }) => match send_routed_message(&mut swarm, destination, payload) {
+                    Ok(msg_id) => info!(msg_id, dest = %destination, "sending routed message"),
+                    Err(e) => warn!(dest = %destination, error = e, "routed message failed"),
                 },
                 None => break,
             },
@@ -159,6 +163,20 @@ async fn handle_behaviour(swarm: &mut PeerSwarm, state: &AppState, event: PeerBe
             info!(?old, ?new, "NAT changed");
         }
         PeerBehaviourEvent::Ping(ping::Event { peer, result: Err(e), .. }) => warn!(peer = %peer, error = %e, "ping failed"),
+        PeerBehaviourEvent::RoutedMessage(routed_message::Event::MessageReceived { source, message_id, payload, hops }) => {
+            let preview = String::from_utf8_lossy(&payload[..payload.len().min(256)]);
+            let suffix = if payload.len() > 256 { "..." } else { "" };
+            info!(from = %source, msg_id = message_id, hops, size = payload.len(), "[routed] {}{}", preview, suffix);
+            state.log_event(VisualizationEvent::routed_message_received(&source.to_string(), message_id, hops, payload.len())).await;
+        }
+        PeerBehaviourEvent::RoutedMessage(routed_message::Event::MessageForwarded { message_id, next_hop, hops }) => {
+            debug!(msg_id = message_id, next_hop = %next_hop, hops, "forwarded");
+            state.log_event(VisualizationEvent::routed_message_forwarded(message_id, &next_hop.to_string(), hops)).await;
+        }
+        PeerBehaviourEvent::RoutedMessage(routed_message::Event::RoutingFailed { message_id, destination, reason }) => {
+            warn!(msg_id = message_id, dest = %destination, %reason, "routing failed");
+            state.log_event(VisualizationEvent::routed_message_failed(message_id, &destination.to_string(), &reason)).await;
+        }
         _ => {}
     }
 }

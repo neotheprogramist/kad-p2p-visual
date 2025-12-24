@@ -1,6 +1,6 @@
 //! Swarm builder and initialization.
 
-use crate::network::{behaviour::PeerBehaviour, config::NetworkConfig, error::NetworkError};
+use crate::network::{behaviour::PeerBehaviour, config::NetworkConfig, error::NetworkError, routed_message};
 use libp2p::{
     autonat, connection_limits, dcutr, gossipsub, identify, kad, mdns, ping, relay,
     swarm::SwarmEvent, Multiaddr, PeerId, Swarm, SwarmBuilder,
@@ -67,6 +67,7 @@ fn build_behaviour(key: &libp2p::identity::Keypair, config: &NetworkConfig) -> P
         relay_server: relay::Behaviour::new(peer_id, relay::Config::default()),
         dcutr: dcutr::Behaviour::new(peer_id),
         autonat: autonat::Behaviour::new(peer_id, autonat::Config::default()),
+        routed_message: routed_message::Behaviour::new(peer_id),
     }
 }
 
@@ -101,4 +102,9 @@ pub fn extract_peer_id(addr: &Multiaddr) -> Option<PeerId> {
 /// Publish message to GossipSub topic.
 pub fn publish_message(swarm: &mut PeerSwarm, topic: &str, data: Vec<u8>) -> Result<gossipsub::MessageId, NetworkError> {
     Ok(swarm.behaviour_mut().gossipsub.publish(gossipsub::IdentTopic::new(topic), data)?)
+}
+
+/// Send a direct message routed through the Kademlia network.
+pub fn send_routed_message(swarm: &mut PeerSwarm, destination: PeerId, data: Vec<u8>) -> Result<u64, &'static str> {
+    swarm.behaviour_mut().routed_message.send_message(destination, data)
 }

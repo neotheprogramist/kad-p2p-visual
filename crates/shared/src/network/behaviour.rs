@@ -1,5 +1,6 @@
 //! Composed NetworkBehaviour for the peer node.
 
+use crate::network::routed_message;
 use libp2p::{
     autonat, connection_limits, dcutr, gossipsub, identify, kad, mdns, ping, relay,
     swarm::NetworkBehaviour,
@@ -16,4 +17,5 @@ pub struct PeerBehaviour {
     pub relay_server: relay::Behaviour,
     pub dcutr: dcutr::Behaviour,
     pub autonat: autonat::Behaviour,
+    pub routed_message: routed_message::Behaviour,
 }
