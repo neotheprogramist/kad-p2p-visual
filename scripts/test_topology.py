@@ -69,7 +69,7 @@ class TopologyTester:
         return full, len(healthy)
 
     def test_message_propagation(self) -> tuple[int, int]:
-        self._header("MESSAGE PROPAGATION TEST")
+        self._header("MESSAGE PROPAGATION TEST (GOSSIPSUB)")
         healthy = [p for p in self.peers.values() if p.healthy]
         if len(healthy) < 2:
             print("  Need at least 2 healthy peers"); return 0, 0
@@ -105,6 +105,69 @@ class TopologyTester:
         print(f"\nTotal: {total_received}/{total_expected} messages received")
         return total_received, total_expected
 
+    def test_routed_messaging(self) -> tuple[int, int]:
+        self._header("ROUTED MESSAGING TEST (KADEMLIA)")
+        healthy = [p for p in self.peers.values() if p.healthy and p.peer_id]
+        if len(healthy) < 2:
+            print("  Need at least 2 healthy peers with peer IDs"); return 0, 0
+
+        total_delivered, total_sent = 0, 0
+        # Test sending from first peer to all others
+        sender = healthy[0]
+        receivers = healthy[1:]
+
+        for receiver in receivers:
+            # Clear events on all peers to track routing
+            for p in healthy:
+                self._request(p.port, "/events?clear=true")
+
+            msg = f"routed_test_{sender.port}_to_{receiver.port}_{int(time.time())}"
+            print(f"\n  [{sender.port}] -> [{receiver.port}] ({receiver.peer_id[:16]}...)")
+            print(f"    Message: {msg[:40]}...")
+
+            result = self._request(sender.port, "/send", "POST", {
+                "destination": receiver.peer_id,
+                "message": msg
+            })
+
+            if not result:
+                print(f"    FAILED to send!")
+                total_sent += 1
+                continue
+
+            total_sent += 1
+            time.sleep(1.0)  # Give more time for multi-hop routing
+
+            # Check if receiver got the message
+            events = self._request(receiver.port, "/events") or {}
+            received_events = [e for e in events.get("events", [])
+                               if e.get("event_type") == "routed_message_received"]
+
+            if received_events:
+                hops = received_events[-1].get("hops", "?")
+                print(f"    DELIVERED (hops: {hops})")
+                total_delivered += 1
+            else:
+                # Check for forwarding or failure events across all peers
+                forwarded_count = 0
+                failed_reason = None
+                for p in healthy:
+                    p_events = self._request(p.port, "/events") or {}
+                    for e in p_events.get("events", []):
+                        if e.get("event_type") == "routed_message_forwarded":
+                            forwarded_count += 1
+                        elif e.get("event_type") == "routed_message_failed":
+                            failed_reason = e.get("reason", "unknown")
+                if failed_reason:
+                    print(f"    FAILED: {failed_reason}")
+                elif forwarded_count > 0:
+                    print(f"    FORWARDED {forwarded_count}x but not delivered")
+                else:
+                    print(f"    NOT RECEIVED")
+
+        print(f"\nTotal: {total_delivered}/{total_sent} messages delivered")
+        return total_delivered, total_sent
+
     def collect_events(self) -> list[dict]:
         self._header("EVENT COLLECTION")
         all_events = []
@@ -135,7 +198,10 @@ class TopologyTester:
         results["tests"]["connectivity"] = {"fully_connected": full, "total": total, "pass": full == total}
 
         recv, exp = self.test_message_propagation()
-        results["tests"]["message_propagation"] = {"received": recv, "expected": exp, "pass": recv == exp}
+        results["tests"]["gossipsub"] = {"received": recv, "expected": exp, "pass": recv == exp}
+
+        delivered, sent = self.test_routed_messaging()
+        results["tests"]["routed_messaging"] = {"delivered": delivered, "sent": sent, "pass": delivered == sent}
 
         results["events"] = self.collect_events()
 

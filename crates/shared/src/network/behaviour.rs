@@ -15,6 +15,7 @@ pub struct PeerBehaviour {
     pub identify: identify::Behaviour,
     pub ping: ping::Behaviour,
     pub relay_server: relay::Behaviour,
+    pub relay_client: relay::client::Behaviour,
     pub dcutr: dcutr::Behaviour,
     pub autonat: autonat::Behaviour,
     pub routed_message: routed_message::Behaviour,

@@ -28,5 +28,6 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 
 FROM alpine:3.21 AS runtime
 ARG APP_NAME
+RUN apk add --no-cache iproute2
 COPY --from=builder "/app/target/release/${APP_NAME}" /usr/local/bin/peer
 ENTRYPOINT [ "/usr/local/bin/peer" ]

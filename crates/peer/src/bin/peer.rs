@@ -152,21 +152,44 @@ async fn handle_behaviour(swarm: &mut PeerSwarm, state: &AppState, event: PeerBe
         }
         PeerBehaviourEvent::RelayServer(relay::Event::ReservationReqAccepted { src_peer_id, .. }) => {
             state.log_event(VisualizationEvent::relay_reservation(&src_peer_id.to_string())).await;
-            info!(peer = %src_peer_id, "relay reservation");
+            info!(peer = %src_peer_id, "relay reservation accepted");
+        }
+        PeerBehaviourEvent::RelayClient(relay::client::Event::ReservationReqAccepted { relay_peer_id, .. }) => {
+            state.log_event(VisualizationEvent::relay_reservation(&relay_peer_id.to_string())).await;
+            info!(relay = %relay_peer_id, "relay reservation accepted");
+        }
+        PeerBehaviourEvent::RelayClient(relay::client::Event::InboundCircuitEstablished { src_peer_id, .. }) => {
+            state.log_event(VisualizationEvent::relay_circuit("inbound", &src_peer_id.to_string())).await;
+            info!(peer = %src_peer_id, "inbound relay circuit");
+        }
+        PeerBehaviourEvent::RelayClient(relay::client::Event::OutboundCircuitEstablished { relay_peer_id, .. }) => {
+            state.log_event(VisualizationEvent::relay_circuit(&relay_peer_id.to_string(), "outbound")).await;
+            info!(relay = %relay_peer_id, "outbound relay circuit");
         }
         PeerBehaviourEvent::Dcutr(dcutr::Event { remote_peer_id, result: Ok(_) }) => {
             state.log_event(VisualizationEvent::direct_upgrade(&remote_peer_id.to_string())).await;
-            info!(peer = %remote_peer_id, "dcutr");
+            info!(peer = %remote_peer_id, "hole punch succeeded");
+        }
+        PeerBehaviourEvent::Dcutr(dcutr::Event { remote_peer_id, result: Err(ref e) }) => {
+            state.log_event(VisualizationEvent::hole_punch_failed(&remote_peer_id.to_string(), &format!("{e:?}"))).await;
+            warn!(peer = %remote_peer_id, error = ?e, "hole punch failed");
         }
         PeerBehaviourEvent::Autonat(autonat::Event::StatusChanged { old, new }) => {
             state.log_event(VisualizationEvent::nat_changed(&format!("{old:?}"), &format!("{new:?}"))).await;
-            info!(?old, ?new, "NAT changed");
+            info!(?old, ?new, "NAT status changed");
+            if let autonat::NatStatus::Public(ref addr) = new {
+                swarm.add_external_address(addr.clone());
+                if swarm.behaviour().kademlia.mode() != kad::Mode::Server {
+                    swarm.behaviour_mut().kademlia.set_mode(Some(kad::Mode::Server));
+                    state.log_event(VisualizationEvent::kademlia_mode("Client", "Server")).await;
+                    info!(addr = %addr, "switching to server mode");
+                }
+                state.log_event(VisualizationEvent::external_address(&addr.to_string(), "autonat")).await;
+            }
         }
         PeerBehaviourEvent::Ping(ping::Event { peer, result: Err(e), .. }) => warn!(peer = %peer, error = %e, "ping failed"),
         PeerBehaviourEvent::RoutedMessage(routed_message::Event::MessageReceived { source, message_id, payload, hops }) => {
-            let preview = String::from_utf8_lossy(&payload[..payload.len().min(256)]);
-            let suffix = if payload.len() > 256 { "..." } else { "" };
-            info!(from = %source, msg_id = message_id, hops, size = payload.len(), "[routed] {}{}", preview, suffix);
+            info!(from = %source, msg_id = message_id, hops, size = payload.len(), "[routed] {}", String::from_utf8_lossy(&payload[..payload.len().min(256)]));
             state.log_event(VisualizationEvent::routed_message_received(&source.to_string(), message_id, hops, payload.len())).await;
         }
         PeerBehaviourEvent::RoutedMessage(routed_message::Event::MessageForwarded { message_id, next_hop, hops }) => {

@@ -12,6 +12,7 @@ pub struct NetworkConfig {
     #[arg(long, env = "HTTP_ADDR", default_value = "0.0.0.0:8080")]
     pub http_addr: SocketAddr,
 
+    /// Bootstrap peers to dial on startup. Also used as relay servers for NAT traversal.
     #[arg(short, long, env = "BOOTSTRAP_PEERS", value_delimiter = ',')]
     pub bootstrap_peers: Vec<Multiaddr>,
 

@@ -16,12 +16,14 @@ libp2p = { version = "0.56.0", features = [
     "kad",
     "macros",
     "mdns",
+    "noise",
     "ping",
     "quic",
     "relay",
     "request-response",
     "serde",
     "tokio",
+    "yamux",
 ] }
 
 # MLS for E2E encryption

@@ -19,31 +19,29 @@ pub enum VisualizationEvent {
     RoutedMessageReceived { timestamp: DateTime<Utc>, source: String, message_id: u64, hops: u8, data_size: usize },
     RoutedMessageForwarded { timestamp: DateTime<Utc>, message_id: u64, next_hop: String, hops: u8 },
     RoutedMessageFailed { timestamp: DateTime<Utc>, message_id: u64, destination: String, reason: String },
+    RelayCircuitEstablished { timestamp: DateTime<Utc>, relay_peer_id: String, remote_peer_id: String },
+    HolePunchFailed { timestamp: DateTime<Utc>, peer_id: String, reason: String },
+    ExternalAddressDiscovered { timestamp: DateTime<Utc>, address: String, source: String },
+    KademliaModeChanged { timestamp: DateTime<Utc>, old_mode: String, new_mode: String },
 }
 
 impl VisualizationEvent {
     pub fn emit(&self) {
-        match serde_json::to_string(self) {
-            Ok(json) => tracing::info!(target: "visualization", "{}", json),
-            Err(e) => tracing::error!(target: "visualization", error = %e, "failed to serialize event"),
+        if let Ok(json) = serde_json::to_string(self) {
+            tracing::info!(target: "visualization", "{}", json);
         }
     }
 
-    /// Get the timestamp from any event variant.
     pub fn timestamp(&self) -> DateTime<Utc> {
         match self {
-            Self::NodeStart { timestamp, .. }
-            | Self::PeerConnected { timestamp, .. }
-            | Self::PeerDisconnected { timestamp, .. }
-            | Self::KademliaRoutingUpdated { timestamp, .. }
-            | Self::GossipsubMessage { timestamp, .. }
-            | Self::PeerPruned { timestamp, .. }
-            | Self::NatStatusChanged { timestamp, .. }
-            | Self::RelayReservation { timestamp, .. }
-            | Self::DirectConnectionUpgrade { timestamp, .. }
-            | Self::RoutedMessageReceived { timestamp, .. }
-            | Self::RoutedMessageForwarded { timestamp, .. }
-            | Self::RoutedMessageFailed { timestamp, .. } => *timestamp,
+            Self::NodeStart { timestamp, .. } | Self::PeerConnected { timestamp, .. } |
+            Self::PeerDisconnected { timestamp, .. } | Self::KademliaRoutingUpdated { timestamp, .. } |
+            Self::GossipsubMessage { timestamp, .. } | Self::PeerPruned { timestamp, .. } |
+            Self::NatStatusChanged { timestamp, .. } | Self::RelayReservation { timestamp, .. } |
+            Self::DirectConnectionUpgrade { timestamp, .. } | Self::RoutedMessageReceived { timestamp, .. } |
+            Self::RoutedMessageForwarded { timestamp, .. } | Self::RoutedMessageFailed { timestamp, .. } |
+            Self::RelayCircuitEstablished { timestamp, .. } | Self::HolePunchFailed { timestamp, .. } |
+            Self::ExternalAddressDiscovered { timestamp, .. } | Self::KademliaModeChanged { timestamp, .. } => *timestamp,
         }
     }
 
@@ -93,5 +91,21 @@ impl VisualizationEvent {
 
     pub fn routed_message_failed(message_id: u64, destination: &str, reason: &str) -> Self {
         Self::RoutedMessageFailed { timestamp: Utc::now(), message_id, destination: destination.into(), reason: reason.into() }
+    }
+
+    pub fn relay_circuit(relay_id: &str, remote_id: &str) -> Self {
+        Self::RelayCircuitEstablished { timestamp: Utc::now(), relay_peer_id: relay_id.into(), remote_peer_id: remote_id.into() }
+    }
+
+    pub fn hole_punch_failed(peer_id: &str, reason: &str) -> Self {
+        Self::HolePunchFailed { timestamp: Utc::now(), peer_id: peer_id.into(), reason: reason.into() }
+    }
+
+    pub fn external_address(addr: &str, source: &str) -> Self {
+        Self::ExternalAddressDiscovered { timestamp: Utc::now(), address: addr.into(), source: source.into() }
+    }
+
+    pub fn kademlia_mode(old: &str, new: &str) -> Self {
+        Self::KademliaModeChanged { timestamp: Utc::now(), old_mode: old.into(), new_mode: new.into() }
     }
 }
