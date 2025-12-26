@@ -24,7 +24,7 @@ pub use config::NetworkConfig;
 pub use error::NetworkError;
 pub use events::VisualizationEvent;
 pub use messages::{DataMessage, NetworkMessage, NetworkResponse, RouteError, RouteRequest, RouteResponse};
-pub use route_cache::{PendingQueue, RouteCache, RouteEntry};
+pub use route_cache::{PendingQueue, RouteCache, RouteEntry, DEFAULT_PENDING_TIMEOUT};
 pub use router::{ReactiveRouter, RouterAction, RouterEvent};
 pub use routing_table::{BucketStats, GraduationConfig, RoutingTable, XorDistance};
 pub use swarm::{build_swarm, extract_peer_id, initialize_swarm, publish_message, BootstrapPeer, PeerSwarm, PeerSwarmEvent};

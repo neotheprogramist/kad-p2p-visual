@@ -1,17 +1,32 @@
 #!/usr/bin/env python3
-"""Generate matplotlib animations of direct TCP/UDP connections from P2P network logs."""
+"""Generate animations of direct peer connections from P2P network logs.
 
-import argparse, json, re, subprocess, sys, time
+Visualizes how peer connections are established over time by parsing container
+logs for visualization events and creating an animated GIF showing nodes
+appearing and edges forming as connections are made.
+
+Usage:
+    ./animate_direct_connections.py compose.yaml -o output/
+    ./animate_direct_connections.py --from-json events.json -o output/
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import matplotlib.pyplot as plt
 import matplotlib.animation as animation
 import matplotlib.patches as mpatches
+import matplotlib.pyplot as plt
 import networkx as nx
 import numpy as np
+
 
 @dataclass
 class NetworkState:
@@ -26,7 +41,7 @@ def parse_logs(log_text: str, container: str) -> list[dict]:
     """Extract JSON visualization events from container logs."""
     events = []
     for line in log_text.split("\n"):
-        clean = re.sub(r"\x1b\[[0-9;]*m", "", line)  # Remove ANSI codes
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", line)
         if '{"event_type"' in clean:
             try:
                 event = json.loads(clean[clean.find('{"event_type"'):])
@@ -38,10 +53,12 @@ def parse_logs(log_text: str, container: str) -> list[dict]:
 
 
 def collect_logs(compose_file: str, duration: float = 10.0) -> list[dict]:
-    """Run topology containers and collect all logs."""
+    """Run containers and collect logs."""
     import yaml
+
     with open(compose_file) as f:
-        services = list(yaml.safe_load(f).get("services", {}).keys())
+        compose_data = yaml.safe_load(f)
+        services = compose_data.get("services", {})
     project = Path(compose_file).resolve().parent.name
 
     print(f"Starting {len(services)} containers...")
@@ -51,8 +68,10 @@ def collect_logs(compose_file: str, duration: float = 10.0) -> list[dict]:
 
     print("Collecting logs...")
     all_events = []
-    for svc in services:
-        result = subprocess.run(["podman", "logs", f"{project}_{svc}_1"], capture_output=True, text=True)
+    for svc, svc_config in services.items():
+        # Use explicit container_name if specified, otherwise use podman-compose naming
+        container = svc_config.get("container_name", f"{project}_{svc}_1")
+        result = subprocess.run(["podman", "logs", container], capture_output=True, text=True)
         events = parse_logs(result.stdout + result.stderr, svc)
         all_events.extend(events)
         print(f"  {svc}: {len(events)} events")
@@ -65,11 +84,10 @@ def collect_logs(compose_file: str, duration: float = 10.0) -> list[dict]:
 
 
 def build_timeline(events: list[dict], step_ms: int = 100) -> list[NetworkState]:
-    """Build network state timeline from direct connection events."""
+    """Build network state timeline from connection events."""
     if not events:
         return []
 
-    # Parse timestamps
     for e in events:
         try:
             e["_ts"] = datetime.fromisoformat(e.get("timestamp", "").replace("Z", "+00:00"))
@@ -88,7 +106,6 @@ def build_timeline(events: list[dict], step_ms: int = 100) -> list[NetworkState]
 
     t, step = start.timestamp(), step_ms / 1000.0
     while t <= end.timestamp() + step:
-        # Apply events up to this time
         while idx < len(events) and events[idx]["_ts"].timestamp() <= t:
             e, etype = events[idx], events[idx].get("event_type", "")
             pid, container = e.get("peer_id", ""), e.get("_container", "")
@@ -96,18 +113,14 @@ def build_timeline(events: list[dict], step_ms: int = 100) -> list[NetworkState]
             if etype == "node_start" and pid:
                 current.nodes[pid] = {"peer_id": pid, "container": container, "total_peers": 0}
             elif etype == "peer_connected" and (src := find_source(container)) and pid and src != pid:
-                # Direct TCP/UDP connection established
                 current.edges.add(make_edge(src, pid))
-                # Update peer count
                 if src in current.nodes:
                     current.nodes[src]["total_peers"] = e.get("total_peers", len(current.edges))
             elif etype == "peer_disconnected" and (src := find_source(container)) and pid:
-                # Direct connection lost
                 current.edges.discard(make_edge(src, pid))
                 if src in current.nodes:
                     current.nodes[src]["total_peers"] = e.get("total_peers", max(0, len(current.edges)))
             elif etype == "direct_connection_upgrade" and (src := find_source(container)) and pid:
-                # Relay connection upgraded to direct - ensure edge exists
                 current.edges.add(make_edge(src, pid))
 
             current.events.append(e)
@@ -115,15 +128,17 @@ def build_timeline(events: list[dict], step_ms: int = 100) -> list[NetworkState]
 
         states.append(NetworkState(
             timestamp=datetime.fromtimestamp(t, tz=start.tzinfo),
-            nodes=dict(current.nodes), edges=set(current.edges), events=list(current.events[-10:])
+            nodes=dict(current.nodes),
+            edges=set(current.edges),
+            events=list(current.events[-10:])
         ))
         t += step
 
     return states
 
 
-def generate_animation(states: list[NetworkState], output: str, title: str = "Direct Connections", fps: int = 10) -> None:
-    """Generate matplotlib animation of direct connections from timeline states."""
+def generate_animation(states: list[NetworkState], output: str, title: str = "Direct Connections", fps: int = 2) -> None:
+    """Generate matplotlib animation from timeline states."""
     if not states:
         print("No states to animate")
         return
@@ -144,7 +159,6 @@ def generate_animation(states: list[NetworkState], output: str, title: str = "Di
         ax_graph.set_facecolor("#161b22")
         ax_stats.set_facecolor("#161b22")
 
-        # Build and layout graph
         G = nx.Graph()
         for pid, info in state.nodes.items():
             G.add_node(pid, **info)
@@ -159,7 +173,6 @@ def generate_animation(states: list[NetworkState], output: str, title: str = "Di
             pos_cache = pos
 
             if G.edges():
-                # Blue solid lines for direct TCP/UDP connections
                 nx.draw_networkx_edges(G, pos, ax=ax_graph, edge_color="#58a6ff", width=2.5, alpha=0.8)
             nx.draw_networkx_nodes(G, pos, ax=ax_graph, node_color=[color_map.get(n, colors[0]) for n in G],
                                    node_size=800, edgecolors="white", linewidths=2)
@@ -172,7 +185,6 @@ def generate_animation(states: list[NetworkState], output: str, title: str = "Di
         elapsed = (state.timestamp - states[0].timestamp).total_seconds()
         ax_graph.set_title(f"{title}\nFrame {frame+1}/{len(states)} | +{elapsed:.1f}s", fontsize=14, color="#58a6ff")
 
-        # Stats panel
         ax_stats.axis("off")
         recent = "\n".join(f"  {e.get('event_type', '?')[:18]}" for e in state.events[-6:])
         ax_stats.text(0.1, 0.95, f"CONNECTION STATS\n\nNodes: {len(state.nodes)}\nConnections: {len(state.edges)}\n\n"
@@ -192,52 +204,44 @@ def generate_animation(states: list[NetworkState], output: str, title: str = "Di
     out = output if output.endswith(".gif") else output + ".gif"
     anim.save(out, writer="pillow", fps=fps, dpi=100)
     plt.close()
-    print(f"Animation saved to {out}")
-
-
-def run_topology(compose_file: str, output_dir: str, duration: float = 10.0, fps: int = 10) -> tuple[str, bool]:
-    """Run topology and generate log-based animation of direct connections."""
-    name = Path(compose_file).stem
-    print(f"\n{'='*60}\n{name.upper()} TOPOLOGY - DIRECT CONNECTIONS\n{'='*60}")
-
-    events = collect_logs(compose_file, duration)
-    Path(output_dir).mkdir(parents=True, exist_ok=True)
-    with open(f"{output_dir}/{name}_events.json", "w") as f:
-        json.dump(events, f, indent=2, default=str)
-    print(f"Events saved to {output_dir}/{name}_events.json")
-
-    states = build_timeline(events, step_ms=100)
-    print(f"Built {len(states)} timeline states")
-    generate_animation(states, f"{output_dir}/{name}_direct.gif", f"{name.title()} - Direct Connections", fps=fps)
-    return name, len(events) > 0
+    print(f"Saved: {out}")
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Generate animations of direct TCP/UDP connections from P2P network logs")
-    p.add_argument("compose_files", nargs="*", help="Compose files to test")
-    p.add_argument("-o", "--output-dir", default="animations", help="Output directory")
-    p.add_argument("-d", "--duration", type=float, default=10.0, help="Test duration (seconds)")
-    p.add_argument("--fps", type=int, default=1, help="Animation FPS")
+    p = argparse.ArgumentParser(description="Generate animations of direct peer connections")
+    p.add_argument("compose_file", nargs="?", help="Docker Compose file to run")
+    p.add_argument("-o", "--output-dir", default=".", help="Output directory")
+    p.add_argument("-d", "--duration", type=float, default=10.0, help="Collection duration (seconds)")
+    p.add_argument("--fps", type=int, default=2, help="Animation FPS")
     p.add_argument("--from-json", help="Generate from existing JSON events file")
     args = p.parse_args()
+
+    Path(args.output_dir).mkdir(parents=True, exist_ok=True)
 
     if args.from_json:
         with open(args.from_json) as f:
             events = json.load(f)
         name = Path(args.from_json).stem.replace("_events", "")
-        Path(args.output_dir).mkdir(parents=True, exist_ok=True)
-        generate_animation(build_timeline(events), f"{args.output_dir}/{name}_direct.gif", f"{name.title()} - Direct Connections", args.fps)
+        generate_animation(build_timeline(events), f"{args.output_dir}/{name}_connections.gif",
+                          f"{name.title()} - Direct Connections", args.fps)
         return
 
-    compose_files = args.compose_files or sorted(Path("topologies").glob("*.yaml"))
-    if not compose_files:
-        print("No compose files found")
+    if not args.compose_file:
+        print("Error: compose_file required (or use --from-json)")
         sys.exit(1)
 
-    results = [run_topology(str(cf), args.output_dir, args.duration, args.fps) for cf in compose_files]
-    print(f"\n{'='*60}\nSUMMARY\n{'='*60}")
-    for name, ok in results:
-        print(f"  {name}: {'OK' if ok else 'FAILED'}")
+    name = Path(args.compose_file).stem
+    print(f"\n{'='*60}\n{name.upper()} - DIRECT CONNECTIONS\n{'='*60}")
+
+    events = collect_logs(args.compose_file, args.duration)
+    with open(f"{args.output_dir}/{name}_events.json", "w") as f:
+        json.dump(events, f, indent=2, default=str)
+    print(f"Events saved: {args.output_dir}/{name}_events.json")
+
+    states = build_timeline(events)
+    print(f"Built {len(states)} timeline states")
+    generate_animation(states, f"{args.output_dir}/{name}_connections.gif",
+                      f"{name.title()} - Direct Connections", args.fps)
 
 
 if __name__ == "__main__":

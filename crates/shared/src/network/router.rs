@@ -364,19 +364,22 @@ impl ReactiveRouter {
         let our_pos = rrep.path.iter().position(|p| p == &self.local_peer_id);
 
         // Cache the forward route (from us to target)
-        if let Some(pos) = our_pos {
-            if pos + 1 < rrep.path.len() {
-                let next_hop = rrep.path[pos + 1];
-                let forward_path: Vec<_> = rrep.path[pos..].to_vec();
-                self.route_cache.add_route(rrep.target, next_hop, forward_path);
+        if let Some(pos) = our_pos
+            && pos + 1 < rrep.path.len()
+        {
+            let next_hop = rrep.path[pos + 1];
+            let forward_path: Vec<_> = rrep.path[pos..].to_vec();
+            self.route_cache.add_route(rrep.target, next_hop, forward_path);
 
-                // Add the forwarder as precursor (they forward through us)
-                self.route_cache.add_precursor(&rrep.target, from);
-            }
+            // Add the forwarder as precursor (they forward through us)
+            self.route_cache.add_precursor(&rrep.target, from);
         }
 
         // Are we the origin?
         if rrep.origin == self.local_peer_id {
+            // Clean up reverse route - we no longer need it
+            self.route_cache.remove_reverse_route(&rrep.target);
+
             // Drain pending messages to target
             let pending = self.pending_queue.drain(&rrep.target);
             for msg in pending {
@@ -389,11 +392,10 @@ impl ReactiveRouter {
                 }
             }
         } else {
-            // Forward RREP toward origin
-            if let Some(reverse) = self.route_cache.get_reverse_route(&rrep.origin) {
-                let next_hop = reverse.next_hop;
+            // Forward RREP toward origin and clean up reverse route
+            if let Some(reverse) = self.route_cache.remove_reverse_route(&rrep.origin) {
                 actions.push(RouterAction::SendDirect {
-                    to: next_hop,
+                    to: reverse.next_hop,
                     message: NetworkMessage::RouteResponse(rrep),
                 });
             }
@@ -410,12 +412,12 @@ impl ReactiveRouter {
 
         for dest in &rerr.unreachable {
             // Check if our route to this dest uses the reporter as next_hop
-            if let Some(route) = self.route_cache.get_route(dest) {
-                if route.next_hop == from || route.next_hop == rerr.reporter {
-                    // Collect our precursors before invalidating
-                    our_precursors.extend(route.precursors.clone());
-                    our_unreachable.push(*dest);
-                }
+            if let Some(route) = self.route_cache.get_route(dest)
+                && (route.next_hop == from || route.next_hop == rerr.reporter)
+            {
+                // Collect our precursors before invalidating
+                our_precursors.extend(route.precursors.clone());
+                our_unreachable.push(*dest);
             }
         }
 
@@ -612,6 +614,19 @@ impl ReactiveRouter {
     /// Get total peer count.
     pub fn peer_count(&self) -> usize {
         self.routing_table.len()
+    }
+
+    /// Check for expired pending messages and return failure actions.
+    pub fn expire_pending_messages(&mut self) -> Vec<RouterAction> {
+        self.pending_queue
+            .expire_old()
+            .into_iter()
+            .map(|(destination, msg)| RouterAction::RoutingFailed {
+                message_id: msg.id,
+                destination,
+                reason: "route discovery timeout".into(),
+            })
+            .collect()
     }
 }
 

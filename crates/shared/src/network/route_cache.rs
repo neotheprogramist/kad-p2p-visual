@@ -8,8 +8,12 @@
 
 use libp2p::PeerId;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
 
 use super::messages::RequestId;
+
+/// Default timeout for pending messages (30 seconds).
+pub const DEFAULT_PENDING_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A cached route to a destination.
 #[derive(Debug, Clone)]
@@ -219,6 +223,8 @@ pub struct PendingQueue {
     max_total: usize,
     /// Current total count.
     total: usize,
+    /// Timeout for pending messages.
+    timeout: Duration,
 }
 
 /// A message waiting for route discovery.
@@ -226,22 +232,25 @@ pub struct PendingQueue {
 pub struct PendingMessage {
     pub id: u64,
     pub payload: Vec<u8>,
+    /// When the message was queued.
+    pub queued_at: Instant,
 }
 
 impl PendingQueue {
     /// Create a new pending queue.
-    pub fn new(max_per_dest: usize, max_total: usize) -> Self {
+    pub fn new(max_per_dest: usize, max_total: usize, timeout: Duration) -> Self {
         Self {
             pending: HashMap::new(),
             max_per_dest,
             max_total,
             total: 0,
+            timeout,
         }
     }
 
     /// Create with default settings.
     pub fn with_defaults() -> Self {
-        Self::new(100, 1000)
+        Self::new(100, 1000, DEFAULT_PENDING_TIMEOUT)
     }
 
     /// Queue a message for a destination.
@@ -256,9 +265,32 @@ impl PendingQueue {
             return false;
         }
 
-        queue.push_back(PendingMessage { id, payload });
+        queue.push_back(PendingMessage {
+            id,
+            payload,
+            queued_at: Instant::now(),
+        });
         self.total += 1;
         true
+    }
+
+    /// Expire old pending messages that have exceeded the timeout.
+    /// Returns expired (destination, message) pairs.
+    pub fn expire_old(&mut self) -> Vec<(PeerId, PendingMessage)> {
+        let now = Instant::now();
+        let mut expired = Vec::new();
+
+        for (dest, queue) in &mut self.pending {
+            // Pop expired messages from front (messages are time-ordered)
+            while queue.front().is_some_and(|m| now.duration_since(m.queued_at) >= self.timeout) {
+                if let Some(msg) = queue.pop_front() {
+                    self.total -= 1;
+                    expired.push((*dest, msg));
+                }
+            }
+        }
+        self.pending.retain(|_, q| !q.is_empty());
+        expired
     }
 
     /// Check if there are pending messages for a destination.
@@ -389,7 +421,7 @@ mod tests {
 
     #[test]
     fn test_pending_queue_limits() {
-        let mut queue = PendingQueue::new(2, 3);
+        let mut queue = PendingQueue::new(2, 3, DEFAULT_PENDING_TIMEOUT);
         let dest1 = random_peer();
         let dest2 = random_peer();
 

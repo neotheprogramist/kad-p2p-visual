@@ -10,7 +10,6 @@ pub enum VisualizationEvent {
     NodeStart { timestamp: DateTime<Utc>, peer_id: String, listen_addrs: Vec<String> },
     PeerConnected { timestamp: DateTime<Utc>, peer_id: String, addr: String, xor_distance: String, total_peers: usize },
     PeerDisconnected { timestamp: DateTime<Utc>, peer_id: String, reason: Option<String>, total_peers: usize },
-    KademliaRoutingUpdated { timestamp: DateTime<Utc>, peer_id: String, is_new_peer: bool, bucket_index: u32, addresses: Vec<String> },
     GossipsubMessage { timestamp: DateTime<Utc>, topic: String, source: Option<String>, message_id: String, data_size: usize },
     PeerPruned { timestamp: DateTime<Utc>, peer_id: String, reason: String, xor_distance: String },
     NatStatusChanged { timestamp: DateTime<Utc>, old_status: String, new_status: String },
@@ -22,7 +21,6 @@ pub enum VisualizationEvent {
     RelayCircuitEstablished { timestamp: DateTime<Utc>, relay_peer_id: String, remote_peer_id: String },
     HolePunchFailed { timestamp: DateTime<Utc>, peer_id: String, reason: String },
     ExternalAddressDiscovered { timestamp: DateTime<Utc>, address: String, source: String },
-    KademliaModeChanged { timestamp: DateTime<Utc>, old_mode: String, new_mode: String },
 }
 
 impl VisualizationEvent {
@@ -35,13 +33,12 @@ impl VisualizationEvent {
     pub fn timestamp(&self) -> DateTime<Utc> {
         match self {
             Self::NodeStart { timestamp, .. } | Self::PeerConnected { timestamp, .. } |
-            Self::PeerDisconnected { timestamp, .. } | Self::KademliaRoutingUpdated { timestamp, .. } |
-            Self::GossipsubMessage { timestamp, .. } | Self::PeerPruned { timestamp, .. } |
-            Self::NatStatusChanged { timestamp, .. } | Self::RelayReservation { timestamp, .. } |
-            Self::DirectConnectionUpgrade { timestamp, .. } | Self::RoutedMessageReceived { timestamp, .. } |
-            Self::RoutedMessageForwarded { timestamp, .. } | Self::RoutedMessageFailed { timestamp, .. } |
-            Self::RelayCircuitEstablished { timestamp, .. } | Self::HolePunchFailed { timestamp, .. } |
-            Self::ExternalAddressDiscovered { timestamp, .. } | Self::KademliaModeChanged { timestamp, .. } => *timestamp,
+            Self::PeerDisconnected { timestamp, .. } | Self::GossipsubMessage { timestamp, .. } |
+            Self::PeerPruned { timestamp, .. } | Self::NatStatusChanged { timestamp, .. } |
+            Self::RelayReservation { timestamp, .. } | Self::DirectConnectionUpgrade { timestamp, .. } |
+            Self::RoutedMessageReceived { timestamp, .. } | Self::RoutedMessageForwarded { timestamp, .. } |
+            Self::RoutedMessageFailed { timestamp, .. } | Self::RelayCircuitEstablished { timestamp, .. } |
+            Self::HolePunchFailed { timestamp, .. } | Self::ExternalAddressDiscovered { timestamp, .. } => *timestamp,
         }
     }
 
@@ -55,10 +52,6 @@ impl VisualizationEvent {
 
     pub fn peer_disconnected(peer_id: &str, reason: Option<String>, total: usize) -> Self {
         Self::PeerDisconnected { timestamp: Utc::now(), peer_id: peer_id.into(), reason, total_peers: total }
-    }
-
-    pub fn kademlia_updated(peer_id: &str, is_new: bool, bucket: u32, addrs: Vec<String>) -> Self {
-        Self::KademliaRoutingUpdated { timestamp: Utc::now(), peer_id: peer_id.into(), is_new_peer: is_new, bucket_index: bucket, addresses: addrs }
     }
 
     pub fn gossipsub_message(topic: &str, source: Option<String>, msg_id: &str, size: usize) -> Self {
@@ -103,9 +96,5 @@ impl VisualizationEvent {
 
     pub fn external_address(addr: &str, source: &str) -> Self {
         Self::ExternalAddressDiscovered { timestamp: Utc::now(), address: addr.into(), source: source.into() }
-    }
-
-    pub fn kademlia_mode(old: &str, new: &str) -> Self {
-        Self::KademliaModeChanged { timestamp: Utc::now(), old_mode: old.into(), new_mode: new.into() }
     }
 }

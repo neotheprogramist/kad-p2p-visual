@@ -29,12 +29,10 @@ impl XorDistance {
 
     /// Get the bucket index for this distance.
     /// Returns 0-255, where 0 = furthest (most differing bits), 255 = closest.
-    /// Actually returns: 255 - leading_zeros, so bucket 0 has peers with ~0 matching prefix bits.
+    /// Bucket 0 = most different (0 leading zeros in XOR = all bits different)
+    /// Bucket 255 = most similar (255 leading zeros = only last bit differs)
     pub fn bucket_index(&self) -> usize {
-        let leading_zeros = self.leading_zeros();
-        // Bucket 0 = most different (0 leading zeros in XOR = all bits different)
-        // Bucket 255 = most similar (255 leading zeros = only last bit differs)
-        leading_zeros
+        self.leading_zeros()
     }
 
     /// Count leading zero bits in the XOR distance.
@@ -290,13 +288,14 @@ impl RoutingTable {
         bucket_idx <= self.graduation_config.close_bucket_threshold
     }
 
-    /// Evaluate which peers should be graduated.
-    /// Returns a list of peer IDs that can be disconnected.
+    /// Evaluate which peer should be graduated next.
+    /// Returns at most ONE peer ID to disconnect for gradual graduation.
     ///
     /// Graduation rules:
     /// - Must have >= min_connections total peers
     /// - Must have >= min_close_peers in close buckets
     /// - Only graduate peers in far buckets
+    /// - Graduates the farthest peer first (lowest bucket index among far peers)
     pub fn evaluate_graduations(&self) -> Vec<PeerId> {
         let total = self.len();
         let close = self.close_peer_count();
@@ -311,17 +310,18 @@ impl RoutingTable {
             return vec![];
         }
 
-        // Collect peers from far buckets for graduation
-        let mut graduates = Vec::new();
+        // Find the farthest peer in far buckets (lowest bucket index = most different)
+        // Graduate only ONE peer at a time for gradual disconnection
         for (bucket_idx, bucket) in self.buckets.iter().enumerate() {
-            if !self.is_close_bucket(bucket_idx) {
-                for entry in bucket.iter() {
-                    graduates.push(entry.peer_id);
+            if !self.is_close_bucket(bucket_idx) && !bucket.is_empty() {
+                // Return only the oldest peer in this bucket (front of deque)
+                if let Some(entry) = bucket.iter().next() {
+                    return vec![entry.peer_id];
                 }
             }
         }
 
-        graduates
+        vec![]
     }
 
     /// Get all connected peers.
@@ -425,8 +425,8 @@ mod tests {
         let peer = random_peer();
         let dist = XorDistance::between(&peer, &peer);
         assert_eq!(dist.0, [0u8; 32]);
-        // Distance to self has maximum leading zeros
-        assert_eq!(dist.bucket_index(), 256.min(255)); // Clamped to 255
+        // Distance to self has maximum leading zeros (256 bits = 32 bytes * 8), clamped to 255
+        assert_eq!(dist.bucket_index(), 255);
     }
 
     #[test]

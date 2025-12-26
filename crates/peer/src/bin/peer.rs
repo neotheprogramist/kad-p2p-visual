@@ -107,6 +107,8 @@ async fn run_swarm(
             },
             event = swarm.select_next_some() => {
                 handle_swarm_event(&mut swarm, &mut router, &state, local, event).await;
+                // Opportunistically check for expired pending messages
+                execute_actions(&mut swarm, &state, &router.expire_pending_messages()).await;
             },
         }
     }
